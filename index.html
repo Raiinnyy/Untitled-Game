@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Target Blaster - Enhanced</title>
+  <style>
+    body {
+      margin: 0;
+      overflow: hidden;
+      font-family: sans-serif;
+      background: #111;
+      color: white;
+    }
+
+    canvas {
+      display: block;
+      background: #222;
+      box-shadow: 0 0 20px rgba(0, 255, 255, 0.3);
+      border: 2px solid #0ff;
+    }
+
+    #scoreBoard, #energyBar, #vortexStatus {
+      position: absolute;
+      left: 10px;
+      font-size: 14px;
+    }
+
+    #scoreBoard {
+      top: 10px;
+      font-size: 18px;
+    }
+
+    #energyBar {
+      top: 40px;
+    }
+
+    #vortexStatus {
+      top: 70px;
+      color: violet;
+    }
+  </style>
+</head>
+<body>
+
+<div id="scoreBoard">Score: 0</div>
+<div id="energyBar">Laser Energy: 0%</div>
+<div id="vortexStatus">Vortex Ready</div>
+<canvas id="gameCanvas" width="800" height="500"></canvas>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+let player = {
+  x: 100,
+  y: canvas.height - 60,
+  width: 40,
+  height: 40,
+  color: 'cyan',
+  vy: 0,
+  onGround: true
+};
+
+let bullets = [];
+let targets = [];
+let keys = {};
+let score = 0;
+let lastFire = 0;
+let slowed = false;
+let gameOver = false;
+let absorbedCount = 0;
+let canLaserBlast = false;
+
+let vortexActive = false;
+let vortexCooldown = false;
+
+const gravity = 0.8;
+const bulletSpeed = 8;
+const targetSpeed = 2;
+const jumpStrength = -15;
+
+// Controls
+document.addEventListener('keydown', (e) => {
+  keys[e.code] = true;
+
+  if (e.code === 'Space' && player.onGround) {
+    player.vy = jumpStrength;
+    player.onGround = false;
+  }
+
+  if (e.code === 'KeyE' && canLaserBlast && !gameOver) {
+    fireLaser();
+    absorbedCount = 0;
+    canLaserBlast = false;
+    updateEnergyBar();
+  }
+
+  if (e.code === 'KeyQ' && !vortexCooldown && !gameOver) {
+    activateVortex();
+  }
+
+  if (e.code === 'KeyR' && gameOver) {
+    resetGame();
+  }
+});
+
+document.addEventListener('keyup', (e) => {
+  keys[e.code] = false;
+});
+
+document.addEventListener('mousedown', () => {
+  const now = Date.now();
+  if (now - lastFire > 200) {
+    fireBullet();
+    lastFire = now;
+  }
+});
+
+function fireBullet() {
+  bullets.push({
+    x: player.x + player.width / 2 - 2.5,
+    y: player.y,
+    width: 5,
+    height: 10,
+    color: 'skyblue'
+  });
+}
+
+function fireLaser() {
+  const laserY = player.y + player.height / 2;
+  ctx.fillStyle = 'red';
+  ctx.fillRect(0, laserY - 2, canvas.width, 4);
+
+  targets = targets.filter(t => {
+    if (t.y < laserY + 5 && t.y + t.height > laserY - 5) {
+      score++;
+      document.getElementById('scoreBoard').innerText = `Score: ${score}`;
+      return false;
+    }
+    return true;
+  });
+}
+
+function spawnTarget() {
+  targets.push({
+    x: Math.random() * (canvas.width - 30),
+    y: -30,
+    width: 30,
+    height: 30,
+    color: 'green'
+  });
+}
+
+function activateVortex() {
+  vortexActive = true;
+  vortexCooldown = true;
+  document.getElementById('vortexStatus').innerText = "Vortex Active!";
+
+  setTimeout(() => {
+    vortexActive = false;
+    document.getElementById('vortexStatus').innerText = "Vortex Cooling Down...";
+  }, 3000); // 3 seconds active
+
+  setTimeout(() => {
+    vortexCooldown = false;
+    document.getElementById('vortexStatus').innerText = "Vortex Ready";
+  }, 8000); // 8 seconds cooldown
+}
+
+function update() {
+  player.vy += gravity;
+  player.y += player.vy;
+
+  if (keys['ArrowLeft']) player.x -= 5;
+  if (keys['ArrowRight']) player.x += 5;
+
+  player.x = Math.max(0, Math.min(canvas.width - player.width, player.x));
+
+  if (player.y + player.height >= canvas.height) {
+    player.y = canvas.height - player.height;
+    player.vy = 0;
+    player.onGround = true;
+  }
+
+  bullets = bullets.filter(b => b.y > 0);
+  bullets.forEach(b => b.y -= bulletSpeed);
+
+  targets.forEach(t => {
+    if (vortexActive) {
+      const centerX = canvas.width / 2;
+      const centerY = canvas.height / 2;
+      const dx = (centerX - t.x - t.width / 2) * 0.05;
+      const dy = (centerY - t.y - t.height / 2) * 0.05;
+      t.x += dx;
+      t.y += dy;
+    } else {
+      t.y += slowed ? 0.5 : targetSpeed;
+    }
+  });
+
+  bullets.forEach((b, bi) => {
+    targets.forEach((t, ti) => {
+      if (
+        b.x < t.x + t.width &&
+        b.x + b.width > t.x &&
+        b.y < t.y + t.height &&
+        b.y + b.height > t.y
+      ) {
+        targets.splice(ti, 1);
+        bullets.splice(bi, 1);
+        score++;
+        document.getElementById('scoreBoard').innerText = `Score: ${score}`;
+      }
+    });
+  });
+
+  targets = targets.filter(t => {
+    if (t.y + t.height > canvas.height) {
+      absorbedCount++;
+      updateEnergyBar();
+      if (absorbedCount >= 3) canLaserBlast = true;
+      if (absorbedCount >= 5) gameOver = true;
+      return false;
+    }
+    return true;
+  });
+}
+
+function updateEnergyBar() {
+  const percent = Math.min((absorbedCount / 3) * 100, 100);
+  document.getElementById('energyBar').innerText = `Laser Energy: ${percent}%`;
+}
+
+function draw() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  ctx.fillStyle = player.color;
+  ctx.fillRect(player.x, player.y, player.width, player.height);
+
+  bullets.forEach(b => {
+    ctx.fillStyle = b.color;
+    ctx.fillRect(b.x, b.y, b.width, b.height);
+  });
+
+  targets.forEach(t => {
+    ctx.fillStyle = t.color;
+    ctx.fillRect(t.x, t.y, t.width, t.height);
+  });
+
+  if (gameOver) {
+    ctx.fillStyle = "white";
+    ctx.font = "36px sans-serif";
+    ctx.fillText("Game Over", canvas.width / 2 - 100, canvas.height / 2);
+    ctx.font = "18px sans-serif";
+    ctx.fillText("Press R to Restart", canvas.width / 2 - 80, canvas.height / 2 + 30);
+  }
+}
+
+function gameLoop() {
+  if (!gameOver) {
+    update();
+    draw();
+    requestAnimationFrame(gameLoop);
+  }
+}
+
+function resetGame() {
+  player.y = canvas.height - 60;
+  bullets = [];
+  targets = [];
+  score = 0;
+  absorbedCount = 0;
+  canLaserBlast = false;
+  vortexActive = false;
+  vortexCooldown = false;
+  gameOver = false;
+  document.getElementById('scoreBoard').innerText = `Score: ${score}`;
+  updateEnergyBar();
+  document.getElementById('vortexStatus').innerText = "Vortex Ready";
+  gameLoop();
+}
+
+setInterval(() => {
+  if (!gameOver) spawnTarget();
+}, 1000);
+
+gameLoop();
+</script>
+
+</body>
+</html>
